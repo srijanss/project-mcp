@@ -21,21 +21,22 @@ def test_get_connection_creates_project_mcp_dir_when_missing(tmp_path):
 
 
 @pytest.mark.parametrize("linked", [".project-mcp", ".project-mcp/index.db"])
-def test_get_connection_refuses_an_index_linked_outside_the_project(tmp_path, linked):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    victim = outside / "index.db"
+@pytest.mark.parametrize("target", ["outside", "project/data"])
+def test_get_connection_refuses_a_symlinked_index(tmp_path, linked, target):
+    target_dir = tmp_path / target
+    target_dir.mkdir(parents=True)
+    victim = target_dir / "index.db"
     victim.touch()
     project = tmp_path / "project"
     link = project / linked
-    link.parent.mkdir(parents=True)
-    link.symlink_to(outside if linked == ".project-mcp" else victim)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target_dir if linked == ".project-mcp" else victim)
 
-    with pytest.raises(PermissionError, match="outside the project"):
+    with pytest.raises(PermissionError, match="symlink"):
         get_connection(project)
 
     assert victim.read_bytes() == b""
-    assert [path.name for path in outside.iterdir()] == ["index.db"]
+    assert [path.name for path in target_dir.iterdir()] == ["index.db"]
 
 
 def test_get_connection_reopening_preserves_data(tmp_path):
