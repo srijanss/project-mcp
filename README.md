@@ -44,6 +44,10 @@ relationships.
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
+The tree-sitter parsers are installed with the package. Where one of them has
+no prebuilt wheel (for example musl Linux on ARM64, such as Alpine), installing
+builds it from source and needs a C compiler.
+
 ```bash
 uv sync
 uv run project-mcp /path/to/your/project     # stdio MCP server
