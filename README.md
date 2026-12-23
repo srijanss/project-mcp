@@ -114,12 +114,17 @@ has the index open can leave it reading stale or mismatched WAL files.
 
 ## Indexing lifecycle
 
-- **never_indexed**: first tool call triggers a full scan.
+The server builds or refreshes the index in the background when it starts.
+Tools called meanwhile wait for that build and answer from its result;
+`get_index_status` answers at once. If the build fails, the error goes to
+stderr and the next tool call tries again.
+
+- **never_indexed**: no build has finished; the next tool call runs a full scan.
 - **fresh**: index matches the filesystem; reads are served directly.
 - **stale**: files changed, were added, or were removed since the last index;
   the next tool read triggers an incremental refresh that re-analyzes only
   changed files.
-- **indexing**: a scan is in progress.
+- **indexing**: the server's startup build is running.
 
 Tools refresh a stale index automatically before reading. Use
 `get_index_status` to inspect state and `refresh_index` to force a refresh.

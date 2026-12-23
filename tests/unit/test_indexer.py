@@ -1,7 +1,10 @@
 import json
 import shutil
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
 
 from project_mcp.config import load_config
 from tests.git_fixtures import build_git_fixture
@@ -3843,3 +3846,68 @@ def test_ensure_fresh_index_indexes_the_first_file_added_to_an_empty_index(tmp_p
     ensure_fresh_index(conn, tmp_path, load_config(tmp_path))
 
     assert conn.execute("SELECT path FROM files").fetchall() == [("app.py",)]
+
+
+@pytest.mark.parametrize("already_indexed", [False, True], ids=["first_scan", "refresh"])
+def test_a_failed_build_frees_the_write_lock_for_the_next_one(
+    tmp_path, monkeypatch, already_indexed
+):
+    monkeypatch.setattr("project_mcp.db.BUSY_TIMEOUT_SECONDS", 0.2)
+    config = load_config(tmp_path)
+    failed = get_connection(tmp_path)  # stays open, as a kept traceback would hold it
+    if already_indexed:
+        ensure_fresh_index(failed, tmp_path, config)
+    (tmp_path / "app.py").write_text("x = 1\n")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("broken build")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("project_mcp.indexer.index_git_facts", broken)
+        with pytest.raises(RuntimeError, match="broken build"):
+            ensure_fresh_index(failed, tmp_path, config)
+    retry = get_connection(tmp_path)
+    ensure_fresh_index(retry, tmp_path, config)
+
+    assert get_index_status(retry, tmp_path, config)["status"] == "fresh"
+    assert retry.execute("SELECT path FROM files").fetchall() == [("app.py",)]
+
+
+def test_a_build_that_waited_for_another_sessions_build_does_not_repeat_it(tmp_path, monkeypatch):
+    import project_mcp.indexer as indexer
+
+    (tmp_path / "app.py").write_text("x = 1\n")
+    config = load_config(tmp_path)
+    get_connection(tmp_path).close()
+    building, release = threading.Event(), threading.Event()
+    passes, errors = [], []
+    index_git_facts = indexer.index_git_facts
+
+    def held(*args, **kwargs):
+        passes.append(threading.current_thread().name)
+        building.set()
+        release.wait(20)
+        return index_git_facts(*args, **kwargs)
+
+    def session():
+        conn = get_connection(tmp_path)
+        try:
+            ensure_fresh_index(conn, tmp_path, config)
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(indexer, "index_git_facts", held)
+    first = threading.Thread(target=session, name="first")
+    second = threading.Thread(target=session, name="second")
+    first.start()
+    assert building.wait(20)
+    second.start()
+    second.join(1)  # long enough to find no index and queue for the write lock
+    release.set()
+    first.join(20)
+    second.join(20)
+
+    assert errors == []
+    assert passes == ["first"]

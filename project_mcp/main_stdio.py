@@ -1,8 +1,12 @@
+import asyncio
+import contextlib
 import functools
 import inspect
 import json
 import os
+import sqlite3
 import sys
+import threading
 import typing
 from pathlib import Path
 
@@ -46,6 +50,55 @@ from project_mcp.tools.context_packs import (
 
 MAX_TOOL_OUTPUT_CHARS = 20_000
 DEFAULT_FIND_SYMBOL_LIMIT = 50
+BUILD_POLL_SECONDS = 0.02
+
+
+class _StartupBuild:
+    """Builds or refreshes the index in the background when the server starts."""
+
+    def __init__(self, project_root: Path, config) -> None:
+        self._project_root = project_root
+        self._config = config
+        self._thread: threading.Thread | None = None
+        self._opening = threading.Lock()
+
+    def start(self) -> None:
+        # A daemon thread, so closing the session does not wait for the build.
+        # The build is one transaction: cut short, it leaves the index as it was.
+        self._thread = threading.Thread(target=self._run, name="startup-index", daemon=True)
+        self._thread.start()
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    async def finished(self) -> None:
+        """Wait for the build without holding a thread, so any number of calls
+        can wait while others are answered, and closing the session ends the wait."""
+        while self.running:
+            await asyncio.sleep(BUILD_POLL_SECONDS)
+
+    def connect(self) -> sqlite3.Connection:
+        """Open the index, one thread at a time.
+
+        Opening creates or upgrades the tables, which the build and a status
+        call must not both do at once.
+        """
+        with self._opening:
+            return get_connection(self._project_root)
+
+    def _run(self) -> None:
+        try:
+            # Closing also rolls a failed build back, freeing the write lock.
+            with contextlib.closing(self.connect()) as conn:
+                ensure_fresh_index(conn, self._project_root, self._config)
+        except Exception as exc:
+            # The next tool call tries again and reports its own error.
+            print(
+                f"project-mcp: background index build failed: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 def _indexed_dependencies(project_root: Path, config, ecosystem: str | None) -> list[dict]:
@@ -226,8 +279,11 @@ def _with_coverage(result, block: dict, needs_plugins: bool) -> dict:
     return result
 
 
-def _guard_tools(server: MCPServer, coverage=None) -> None:
+def _guard_tools(server: MCPServer, coverage=None, ready=None) -> None:
     """Make every tool registered on `server` well behaved.
+
+    Every tool first awaits `ready()`, when given, then runs in a worker
+    thread; `server.tool(waits=False)` marks one that answers without waiting.
 
     Failures surface their real message (the framework hides the text of
     unexpected exceptions behind a bare "Error executing tool"; a ToolError
@@ -238,15 +294,14 @@ def _guard_tools(server: MCPServer, coverage=None) -> None:
     """
     register = server.tool
 
-    def tool(*args, needs_plugins: bool = False, **kwargs):
+    def tool(*args, needs_plugins: bool = False, waits: bool = True, **kwargs):
         decorate = register(*args, **kwargs)
 
         def wrap(fn):
             signature = inspect.signature(fn)
             returns_list = typing.get_origin(signature.return_annotation) is list
 
-            @functools.wraps(fn)
-            def guarded(*fn_args, **fn_kwargs):
+            def answer(*fn_args, **fn_kwargs):
                 try:
                     result = fn(*fn_args, **fn_kwargs)
                     block = None if coverage is None else coverage(result, fn_kwargs)
@@ -264,6 +319,12 @@ def _guard_tools(server: MCPServer, coverage=None) -> None:
                 except Exception as exc:
                     raise ToolError(f"{type(exc).__name__}: {exc}") from exc
 
+            @functools.wraps(fn)
+            async def guarded(*fn_args, **fn_kwargs):
+                if waits and ready is not None:
+                    await ready()
+                return await asyncio.to_thread(answer, *fn_args, **fn_kwargs)
+
             if returns_list:
                 # A trimmed list is returned as a dict, so widen the output schema.
                 guarded.__signature__ = signature.replace(
@@ -280,13 +341,22 @@ def build_server(project_root: Path) -> MCPServer:
     config = load_config(project_root)
     # Built now so an invalid plugin selection fails startup.
     registry = registry_module.configured_registry(config)
-    server = MCPServer("project-mcp", instructions=server_instructions(registry))
+    build = _StartupBuild(project_root, config)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_server):
+        build.start()
+        yield {}
+
+    server = MCPServer(
+        "project-mcp", instructions=server_instructions(registry), lifespan=lifespan
+    )
 
     def coverage(result, arguments) -> dict:
-        conn = get_connection(project_root)
+        conn = build.connect()
         return coverage_block(conn, registry, referenced_paths(conn, [result, arguments]))
 
-    _guard_tools(server, coverage)
+    _guard_tools(server, coverage, build.finished)
 
     @server.tool(needs_plugins=True)
     def list_dependencies(ecosystem: str | None = None) -> list[dict]:
@@ -415,10 +485,13 @@ def build_server(project_root: Path) -> MCPServer:
         """Return project-wide test counts and test-relationship confidence breakdown."""
         return get_test_summary(project_root)
 
-    @server.tool(name="get_index_status")
+    @server.tool(name="get_index_status", waits=False)
     def get_index_status_tool() -> dict:
-        """Return whether the local index is fresh, stale, or never indexed."""
-        conn = get_connection(project_root)
+        """Return whether the local index is fresh, stale, never indexed, or being built."""
+        building = build.running
+        conn = build.connect()
+        if building:
+            return {**get_index_status(conn, registry=registry), "status": "indexing"}
         return get_index_status(conn, project_root, config, registry)
 
     @server.tool(name="refresh_index")
