@@ -16,8 +16,11 @@ BUSY_TIMEOUT_SECONDS = 30
 def get_connection(project_root: Path) -> sqlite3.Connection:
     project_root = Path(project_root)
     project_mcp_dir = project_root / ".project-mcp"
-    project_mcp_dir.mkdir(exist_ok=True)
     db_path = project_mcp_dir / "index.db"
+    # A checkout can carry symlinks, and the server writes here without being asked.
+    if not db_path.resolve().is_relative_to(project_root.resolve()):
+        raise PermissionError(f"index path {db_path} links outside the project")
+    project_mcp_dir.mkdir(exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=BUSY_TIMEOUT_SECONDS)
     _enable_wal(conn)
     init_schema(conn)

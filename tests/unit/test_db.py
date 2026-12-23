@@ -1,5 +1,7 @@
 import sqlite3
 
+import pytest
+
 from project_mcp.db import get_connection
 from project_mcp.schema import CURRENT_SCHEMA_VERSION, REQUIRED_TABLES
 
@@ -16,6 +18,24 @@ def test_get_connection_creates_project_mcp_dir_when_missing(tmp_path):
     get_connection(tmp_path)
 
     assert (tmp_path / ".project-mcp" / "index.db").exists()
+
+
+@pytest.mark.parametrize("linked", [".project-mcp", ".project-mcp/index.db"])
+def test_get_connection_refuses_an_index_linked_outside_the_project(tmp_path, linked):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "index.db"
+    victim.touch()
+    project = tmp_path / "project"
+    link = project / linked
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside if linked == ".project-mcp" else victim)
+
+    with pytest.raises(PermissionError, match="outside the project"):
+        get_connection(project)
+
+    assert victim.read_bytes() == b""
+    assert [path.name for path in outside.iterdir()] == ["index.db"]
 
 
 def test_get_connection_reopening_preserves_data(tmp_path):
