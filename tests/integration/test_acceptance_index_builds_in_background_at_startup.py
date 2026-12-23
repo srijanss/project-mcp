@@ -258,6 +258,25 @@ def test_a_failed_startup_build_is_reported_on_stderr_and_the_next_calls_try_aga
     assert [item["qualified_name"] for item in once_fixed["items"]] == ["app.Widget"]
 
 
+def test_starting_on_a_stale_index_refreshes_it_before_any_call(workspace):
+    first = workspace.start_server()
+    payload(first.call("find_symbol", {"query": "Widget"}))
+    first.process.stdin.close()
+    first.process.wait(timeout=5)
+    built_before = workspace.builds()
+    (workspace.project / "app.py").write_text("class Gadget:\n    pass\n")
+    (workspace.project / "zz.gated").write_text("gated and changed\n")
+
+    second = workspace.start_server()
+    refreshed = wait_until(lambda: workspace.builds() == built_before + 1)
+    found = payload(second.call("find_symbol", {"query": "Gadget"}))
+
+    assert built_before == 1
+    assert refreshed, "the stale index was not refreshed by itself"
+    assert [item["qualified_name"] for item in found["items"]] == ["app.Gadget"]
+    assert workspace.builds() == built_before + 1
+
+
 def test_closing_the_session_ends_a_build_and_the_next_start_finishes_it(workspace):
     workspace.hold_builds()
     first = workspace.start_server()
