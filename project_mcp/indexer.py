@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import os
@@ -54,6 +55,24 @@ def _analysis_error(exc: Exception, project_root: Path) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _rolled_back_on_failure(build):
+    """Make a build that raises undo its changes and free the write lock.
+
+    The raised error's traceback keeps the connection alive, so without this
+    the next build could find the database locked.
+    """
+
+    @functools.wraps(build)
+    def wrapped(conn: sqlite3.Connection, *args, **kwargs):
+        try:
+            return build(conn, *args, **kwargs)
+        except BaseException:
+            conn.rollback()
+            raise
+
+    return wrapped
 
 
 def begin_index(conn: sqlite3.Connection, project_root: Path) -> int:
@@ -556,6 +575,7 @@ def _run_frameworks(registry: PluginRegistry, context: FrameworkContext) -> None
             framework.enrich(context)
 
 
+@_rolled_back_on_failure
 def run_scan(
     conn: sqlite3.Connection,
     project_root: Path,
@@ -749,6 +769,7 @@ def get_index_status(
     return result
 
 
+@_rolled_back_on_failure
 def refresh_index(
     conn: sqlite3.Connection,
     project_root: Path,
@@ -880,6 +901,7 @@ def refresh_index(
     mark_index_complete(conn)
 
 
+@_rolled_back_on_failure
 def ensure_fresh_index(
     conn: sqlite3.Connection,
     project_root: Path,
@@ -889,9 +911,18 @@ def ensure_fresh_index(
     """Guarantee the index reflects the current filesystem before a tool reads it.
 
     Never indexed -> full scan. Stale (files changed/added/removed on disk
-    since the last index) -> incremental refresh. Already fresh -> no-op.
+    since the last index) -> incremental refresh. Already fresh -> no-op,
+    also when another session built it while this one waited to write.
     """
+    # Moves only when another connection commits.
+    seen = conn.execute("PRAGMA data_version").fetchone()
     status = get_index_status(conn, project_root, config, registry)["status"]
+    if status in ("never_indexed", "stale") and not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("PRAGMA data_version").fetchone() != seen:
+            status = get_index_status(conn, project_root, config, registry)["status"]
+            if status not in ("never_indexed", "stale"):
+                conn.rollback()
     if status == "never_indexed":
         run_scan(conn, project_root, config, registry)
     elif status == "stale":
