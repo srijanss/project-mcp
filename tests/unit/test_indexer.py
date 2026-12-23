@@ -3911,3 +3911,24 @@ def test_a_build_that_waited_for_another_sessions_build_does_not_repeat_it(tmp_p
 
     assert errors == []
     assert passes == ["first"]
+
+
+def test_a_stale_refresh_no_other_session_touched_walks_the_tree_twice(tmp_path, monkeypatch):
+    import project_mcp.indexer as indexer
+
+    config = load_config(tmp_path)
+    conn = get_connection(tmp_path)
+    ensure_fresh_index(conn, tmp_path, config)
+    (tmp_path / "app.py").write_text("x = 1\n")
+    under_write_lock = []
+    discover_files = indexer.discover_files
+
+    def counted(*args, **kwargs):
+        under_write_lock.append(conn.in_transaction)
+        return discover_files(*args, **kwargs)
+
+    monkeypatch.setattr(indexer, "discover_files", counted)
+    ensure_fresh_index(conn, tmp_path, config)
+
+    assert under_write_lock == [False, True]  # the check, then the refresh itself
+    assert conn.execute("SELECT path FROM files").fetchall() == [("app.py",)]

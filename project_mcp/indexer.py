@@ -914,12 +914,15 @@ def ensure_fresh_index(
     since the last index) -> incremental refresh. Already fresh -> no-op,
     also when another session built it while this one waited to write.
     """
+    # Moves only when another connection commits.
+    seen = conn.execute("PRAGMA data_version").fetchone()
     status = get_index_status(conn, project_root, config, registry)["status"]
     if status in ("never_indexed", "stale") and not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
-        status = get_index_status(conn, project_root, config, registry)["status"]
-        if status not in ("never_indexed", "stale"):
-            conn.rollback()
+        if conn.execute("PRAGMA data_version").fetchone() != seen:
+            status = get_index_status(conn, project_root, config, registry)["status"]
+            if status not in ("never_indexed", "stale"):
+                conn.rollback()
     if status == "never_indexed":
         run_scan(conn, project_root, config, registry)
     elif status == "stale":
