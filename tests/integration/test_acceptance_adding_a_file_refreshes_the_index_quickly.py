@@ -91,3 +91,5 @@ def test_adding_a_file_removes_old_links_by_source_and_links_like_a_full_build(t
     for sql in removals:
         plan = " ".join(row[-1] for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}"))
         assert "relationships_by_source (source_entity_type=? AND source_entity_id=?)" in plan, plan
+        # Reading every symbol once per relinked file grows with the project squared.
+        assert "SCAN symbols" not in plan, plan

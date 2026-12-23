@@ -559,8 +559,10 @@ def index_python_constant_reference_relationships(
         WHERE relationship_type = 'references'
           AND source_entity_type = 'symbol' AND target_entity_type = 'symbol'
           AND source_entity_id IN (SELECT id FROM symbols WHERE file_id = ?)
-          AND target_entity_id IN (
-              SELECT id FROM symbols WHERE kind IN ('constant', 'class')
+          AND EXISTS (
+              SELECT 1 FROM symbols
+              WHERE symbols.id = relationships.target_entity_id
+                AND symbols.kind IN ('constant', 'class')
           )
         """,
         (file_id,),
