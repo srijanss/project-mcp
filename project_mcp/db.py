@@ -18,7 +18,9 @@ def get_connection(project_root: Path) -> sqlite3.Connection:
     project_mcp_dir = project_root / ".project-mcp"
     db_path = project_mcp_dir / "index.db"
     # A checkout can carry symlinks, and the server writes here without being asked.
-    for path in (project_mcp_dir, db_path):
+    # Whether SQLite follows a link at its own side files depends on its build.
+    side_files = (Path(f"{db_path}{suffix}") for suffix in ("-wal", "-shm", "-journal"))
+    for path in (project_mcp_dir, db_path, *side_files):
         if path.is_symlink():
             raise PermissionError(f"index path {path} is a symlink")
     project_mcp_dir.mkdir(exist_ok=True)

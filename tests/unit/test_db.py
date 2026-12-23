@@ -23,7 +23,16 @@ def test_get_connection_creates_project_mcp_dir_when_missing(tmp_path):
     assert (tmp_path / ".project-mcp" / "index.db").exists()
 
 
-@pytest.mark.parametrize("linked", [".project-mcp", ".project-mcp/index.db"])
+@pytest.mark.parametrize(
+    "linked",
+    [
+        ".project-mcp",
+        ".project-mcp/index.db",
+        ".project-mcp/index.db-wal",
+        ".project-mcp/index.db-shm",
+        ".project-mcp/index.db-journal",
+    ],
+)
 @pytest.mark.parametrize("target", ["outside", "project/data"])
 def test_get_connection_refuses_a_symlinked_index(tmp_path, linked, target):
     target_dir = tmp_path / target
