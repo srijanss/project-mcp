@@ -1,8 +1,11 @@
 import sqlite3
+import threading
+import traceback
+from collections import Counter
 
 import pytest
 
-from project_mcp.db import get_connection
+from project_mcp.db import _enable_wal, get_connection
 from project_mcp.schema import CURRENT_SCHEMA_VERSION, REQUIRED_TABLES
 
 
@@ -182,6 +185,40 @@ def test_get_connection_puts_the_index_in_wal_mode(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     finally:
         conn.close()
+
+
+def test_the_wal_switch_is_skipped_while_another_connection_recovers_the_index():
+    class Recovering:
+        """SQLite reports this lock only for an instant, so it is raised here."""
+
+        def execute(self, sql):
+            if "journal_mode" in sql:
+                error = sqlite3.OperationalError("database is locked")
+                error.sqlite_errorcode = sqlite3.SQLITE_BUSY_RECOVERY
+                raise error
+
+    _enable_wal(Recovering())
+
+
+def test_connections_opened_and_closed_at_the_same_time_are_never_reported_locked(tmp_path):
+    get_connection(tmp_path).close()
+    failures = []
+
+    def open_and_close():
+        for _ in range(150):
+            try:
+                get_connection(tmp_path).close()
+            except sqlite3.OperationalError as error:
+                where = traceback.extract_tb(error.__traceback__)[-1].name
+                failures.append((error.sqlite_errorname, where))
+
+    threads = [threading.Thread(target=open_and_close) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert Counter(failures) == {}
 
 
 def test_get_connection_skips_the_wal_switch_while_another_connection_reads_and_keeps_its_timeout(tmp_path):
