@@ -2,9 +2,9 @@ version = 1
 
 [[mcp]]
 name = "outside-in-tdd-mcp"
-version = "0.11.4"
+version = "0.11.5"
 source = "/home/dev/code/outside-in-tdd-mcp"
-manifest_digest = "sha256:e598db12b69a5c529c1fcd20fef0f2c90cd85d370c16ba15395cab0748d866e1"
+manifest_digest = "sha256:8a614200ee08000c005ec240abfbab985115748a883560b1254c2d0cff033094"
 
 [[mcp]]
 name = "project-mcp"
