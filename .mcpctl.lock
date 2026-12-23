@@ -8,6 +8,6 @@ manifest_digest = "sha256:e598db12b69a5c529c1fcd20fef0f2c90cd85d370c16ba15395cab
 
 [[mcp]]
 name = "project-mcp"
-version = "1.3.1"
+version = "1.3.2"
 source = "/home/dev/code/project-mcp"
-manifest_digest = "sha256:e5bc473f6b6b4a47b0679ad021025fa8e4740e9f0d76264e65142d71686828e3"
+manifest_digest = "sha256:9feca00643a761d6255ddf5336e879c6bded84a78bae974e82106b1404f17bf3"
