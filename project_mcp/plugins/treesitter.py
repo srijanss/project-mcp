@@ -1,8 +1,9 @@
-"""Shared tree-sitter parsing for plugins (needs the optional 'treesitter' extra).
+"""Shared tree-sitter parsing for plugins.
 
 Only plugin code imports this module; core never does. tree-sitter itself is
 imported on use, so a plugin can import this module and ask `missing()`
-whether to fall back to its regex parser.
+whether a grammar cannot be loaded here and it must fall back to its regex
+parser.
 """
 
 import importlib
