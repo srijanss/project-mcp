@@ -22,6 +22,10 @@ from project_mcp.plugins.python.pytest_analyzer import (
 )
 
 
+# The statements that remove a file's old links name their index: without table
+# statistics SQLite searches by target type, which matches almost every link.
+
+
 def _read_source(path: Path) -> str | None:
     """The file's text, or None when it can no longer be read (e.g. deleted or
     made unreadable since the scan found it)."""
@@ -343,7 +347,7 @@ def index_python_cross_module_call_relationships(
 ) -> None:
     conn.execute(
         """
-        DELETE FROM relationships
+        DELETE FROM relationships INDEXED BY relationships_by_source
         WHERE relationship_type = 'calls'
           AND source_entity_type = 'symbol' AND target_entity_type = 'symbol'
           AND source_entity_id IN (SELECT id FROM symbols WHERE file_id = ?)
@@ -446,7 +450,7 @@ def index_python_cross_file_attribute_relationships(
     """
     conn.execute(
         """
-        DELETE FROM relationships
+        DELETE FROM relationships INDEXED BY relationships_by_source
         WHERE relationship_type = 'references' AND confidence = 'low'
           AND source_entity_type = 'symbol' AND target_entity_type = 'symbol'
           AND source_entity_id IN (SELECT id FROM symbols WHERE file_id = ?)
@@ -551,7 +555,7 @@ def index_python_constant_reference_relationships(
     """Link bare-name reads to module constants and classes, local or `from`-imported."""
     conn.execute(
         """
-        DELETE FROM relationships
+        DELETE FROM relationships INDEXED BY relationships_by_source
         WHERE relationship_type = 'references'
           AND source_entity_type = 'symbol' AND target_entity_type = 'symbol'
           AND source_entity_id IN (SELECT id FROM symbols WHERE file_id = ?)
@@ -619,7 +623,7 @@ def index_python_cross_file_inheritance_relationships(
     """
     conn.execute(
         """
-        DELETE FROM relationships
+        DELETE FROM relationships INDEXED BY relationships_by_source
         WHERE relationship_type = 'inherits'
           AND source_entity_type = 'symbol' AND target_entity_type = 'symbol'
           AND source_entity_id IN (SELECT id FROM symbols WHERE file_id = ?)
